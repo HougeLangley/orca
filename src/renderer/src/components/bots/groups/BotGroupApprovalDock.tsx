@@ -1,5 +1,6 @@
 import { useTranslate } from '@/i18n/use-translate'
 import { useState } from 'react'
+import { CollapsePresence } from '@/components/ui/collapse'
 import { NativeChatApprovalCard } from '../../native-chat/prompts/NativeChatApprovalCard'
 import { NativeChatQuestionCard } from '../../native-chat/prompts/NativeChatQuestionCard'
 import { NativeChatStructuredQuestionCard } from '../../native-chat/prompts/NativeChatStructuredQuestionCard'
@@ -82,66 +83,81 @@ export function BotGroupApprovalDock({
     waiting[0]
   const session = member && sessions.get(member.sessionId)
   const prompt = useBotLinkPrompt(member?.sessionId ?? '', session?.prompts ?? NO_PROMPTS)
-  if (!member || !session) {
-    return null
-  }
-  const { asyncQuestion } = session
-  const cardKeys = asyncQuestion && asyncQuestionCardKeys(asyncQuestion)
-  const answer = (promptKey: string, text: string): void => {
-    const addressed = botGroupAnswerDraft(member.botId, text, group, bots)
+  const active = member && session ? { member, session, prompt, waiting } : null
+  const answer = (
+    { botId, sessionId }: { botId: string; sessionId: string },
+    promptKey: string,
+    text: string
+  ): void => {
+    const addressed = botGroupAnswerDraft(botId, text, group, bots)
     if (addressed === null) {
       onError(botFailureText(botFailure('groupMentionAmbiguous'), t))
     } else {
-      void answers.send(member.sessionId, promptKey, () => post(addressed))
+      void answers.send(sessionId, promptKey, () => post(addressed))
     }
   }
   return (
-    <div
-      className={
-        prompt?.body.kind === 'question' || asyncQuestion
-          ? 'flex min-h-0 shrink flex-col'
-          : undefined
-      }
+    <CollapsePresence
+      value={active}
+      // Matched from the content, which outlives its request while the card closes.
+      className="has-[[data-scrollable-question]]:flex has-[[data-scrollable-question]]:min-h-0 has-[[data-scrollable-question]]:shrink has-[[data-scrollable-question]]:flex-col has-[[data-scrollable-question]]:[&>[data-slot=collapsible-content]]:flex has-[[data-scrollable-question]]:[&>[data-slot=collapsible-content]]:min-h-0 has-[[data-scrollable-question]]:[&>[data-slot=collapsible-content]]:flex-1 has-[[data-scrollable-question]]:[&>[data-slot=collapsible-content]]:flex-col"
     >
-      {waiting.length > 1 ? (
-        <div className="mx-auto w-full max-w-3xl shrink-0 px-4">
-          <Select value={member.botId} onValueChange={setSelected}>
-            <SelectTrigger className="h-8 w-fit">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {waiting.map((member) => (
-                <SelectItem key={member.botId} value={member.botId}>
-                  {memberName(member.botId)} {t('bots.groups.needsYou', '· Needs you')}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      ) : (
-        <div className="mx-auto w-full max-w-3xl shrink-0 px-4 text-xs text-chat-foreground-faint">
-          {memberName(member.botId)} {t('bots.groups.needsYou', '· Needs you')}
-        </div>
-      )}
-      {prompt ? (
-        <Request key={member.sessionId} session={session} prompt={prompt} />
-      ) : asyncQuestion && cardKeys ? (
-        <NativeChatQuestionCard
-          key={cardKeys.promptKey}
-          prompt={asyncQuestion.prompt}
-          memoryKey={cardKeys.memoryKey}
-          isSubmitting={
-            asyncQuestion.answerPending ||
-            isPosting ||
-            answers.holds(member.sessionId, cardKeys.promptKey)
-          }
-          onAnswer={(selections) =>
-            answer(cardKeys.promptKey, formatAskAnswer(asyncQuestion.prompt, selections))
-          }
-          onCancel={asyncQuestion.dismiss}
-        />
-      ) : null}
-    </div>
+      {(shown) => {
+        const asyncQuestion = shown.session.asyncQuestion
+        const cardKeys = asyncQuestion && asyncQuestionCardKeys(asyncQuestion)
+        const isScrollableQuestion =
+          shown.prompt?.body.kind === 'question' || Boolean(asyncQuestion)
+        return (
+          <div
+            data-scrollable-question={isScrollableQuestion ? '' : undefined}
+            className={isScrollableQuestion ? 'flex min-h-0 shrink flex-col' : undefined}
+          >
+            {shown.waiting.length > 1 ? (
+              <div className="mx-auto flex min-h-8 w-full max-w-3xl shrink-0 items-center px-4">
+                <Select value={shown.member.botId} onValueChange={setSelected}>
+                  <SelectTrigger className="h-8 w-fit">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {shown.waiting.map((entry) => (
+                      <SelectItem key={entry.botId} value={entry.botId}>
+                        {memberName(entry.botId)} {t('bots.groups.needsYou', '· Needs you')}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <div className="mx-auto flex min-h-8 w-full max-w-3xl shrink-0 items-center px-4 text-xs text-chat-foreground-faint">
+                {memberName(shown.member.botId)} {t('bots.groups.needsYou', '· Needs you')}
+              </div>
+            )}
+            {shown.prompt ? (
+              <Request key={shown.member.sessionId} session={shown.session} prompt={shown.prompt} />
+            ) : asyncQuestion && cardKeys ? (
+              <NativeChatQuestionCard
+                key={cardKeys.promptKey}
+                prompt={asyncQuestion.prompt}
+                memoryKey={cardKeys.memoryKey}
+                isSubmitting={
+                  asyncQuestion.answerPending ||
+                  isPosting ||
+                  answers.holds(shown.member.sessionId, cardKeys.promptKey)
+                }
+                onAnswer={(selections) =>
+                  answer(
+                    shown.member,
+                    cardKeys.promptKey,
+                    formatAskAnswer(asyncQuestion.prompt, selections)
+                  )
+                }
+                onCancel={asyncQuestion.dismiss}
+              />
+            ) : null}
+          </div>
+        )
+      }}
+    </CollapsePresence>
   )
 }
 
