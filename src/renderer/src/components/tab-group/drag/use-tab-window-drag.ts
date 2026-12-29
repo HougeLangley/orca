@@ -3,6 +3,13 @@ import type { SidebarDragPreview } from '@/lib/dom/worktree-sidebar-pointer-drag
 import { reachesWindowEdge } from '@/lib/workspace/ownership/floating-drag-row'
 import { useWindowDropHighlightTracker } from '@/lib/workspace/ownership/window-drop'
 import type { PointerCoordinates } from './tab-drag-pointer-constraints'
+import { endTabSpot, followTabSpot } from './tab-spot-tracker'
+import type { HoveredTabSpot } from './tab-workspace-spot'
+import {
+  moveTabToWorkspace,
+  sayOtherHost,
+  workspaceTabCanLeave
+} from '@/lib/workspace/tab-moves/move-tab-to-workspace'
 import { isTabDragData } from './tab-drag-data'
 import { dropTabOutsideWindow, tabDropHighlightSource } from './tab-window-drop'
 
@@ -22,7 +29,7 @@ function liftTab(
 /** Follows a dragged tab out of the window: its floating copy, and the outline on the window under it. */
 export function useTabWindowDrag(): {
   setTabPreviewNode: (node: HTMLDivElement | null) => void
-  /** A release now would move the tab to another window. */
+  /** A release now would move the tab to another window or workspace. */
   isTabOutsideRef: RefObject<boolean>
   followTab: (event: PointerEvent, data: unknown, start: PointerCoordinates) => void
   /** True when the release was outside; the floating copy then waits there until the move is answered. */
@@ -35,6 +42,7 @@ export function useTabWindowDrag(): {
   // Read once a drag: a resize cancels it. Null where there are no other windows to drop on.
   const viewportRef = useRef<{ width: number; height: number } | null | undefined>(undefined)
   const isTabOutsideRef = useRef(false)
+  const spotRef = useRef<HoveredTabSpot | null>(null)
   const reachedEdgeRef = useRef(false)
   const setTabPreviewNode = useCallback((node: HTMLDivElement | null): void => {
     previewRef.current = node
@@ -43,6 +51,8 @@ export function useTabWindowDrag(): {
     liftedRef.current = undefined
     viewportRef.current = undefined
     isTabOutsideRef.current = false
+    spotRef.current = null
+    endTabSpot()
     reachedEdgeRef.current = false
     tracker.clear()
   }, [tracker])
@@ -59,7 +69,16 @@ export function useTabWindowDrag(): {
         viewport !== null &&
         event.pointerType !== 'touch' &&
         !(x >= 0 && y >= 0 && x < viewport.width && y < viewport.height)
-      isTabOutsideRef.current = outside
+      const { current: spot } = spotRef
+      const from = isTabDragData(data)
+        ? workspaceTabCanLeave(data.worktreeId, data.unifiedTabId)
+        : null
+      spotRef.current = outside || !from ? null : followTabSpot(x, y, from)
+      if (spot && !spotRef.current) {
+        endTabSpot()
+      }
+      // Its own strips and panes show no drop place while another workspace would take it.
+      isTabOutsideRef.current = outside || spotRef.current !== null
       const lifted = liftedRef.current ?? liftTab(previewRef.current, start)
       liftedRef.current = lifted
       // A tab well inside reorders and splits as always, at no extra cost.
@@ -82,6 +101,16 @@ export function useTabWindowDrag(): {
   )
   const dropTab = useCallback(
     (event: PointerEvent, data: unknown): boolean => {
+      const hovered = spotRef.current
+      if (hovered && isTabDragData(data)) {
+        const { spot } = hovered
+        if (spot) {
+          void moveTabToWorkspace(data.worktreeId, data.unifiedTabId, spot, false)
+        } else {
+          sayOtherHost()
+        }
+        return true
+      }
       const drop = dropTabOutsideWindow(event, data)
       if (drop) {
         tracker.clear(drop)
